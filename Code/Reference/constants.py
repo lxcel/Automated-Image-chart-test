@@ -1,0 +1,1 @@
+CAMERA_DIR_PREFIX = "Camera_"
