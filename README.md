@@ -47,7 +47,7 @@ Ideal for **image calibration, quality assurance, and measurement automation**.
 
 ## Folder Structure Example
 ```
-Automated-Image-Chart-test/
+Colorchart-test/
 │
 ├── data/
 │ ├── Design_A/
