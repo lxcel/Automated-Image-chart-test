@@ -66,5 +66,9 @@ def warp_resize_pad(image_path, coords, output_path):
 
 
 # Example usage:
-coords = [(401, 422), (1897, 403), (599, 1254), (1743, 1267)]  # (x,y) points
-warp_resize_pad("/home/lx/Desktop/colorcheck_test/sc1.jpg", coords, "sc1_output.png")
+coords = [[900, 464], [1855, 528], [966, 953], [1688, 975]]  # (x,y) points
+warp_resize_pad(
+    "/home/lx/Desktop/colorcheck_test/Data/HANWHA/Design_B/Camera_3a/Station_2/SC4.png",
+    coords,
+    "sc4_output.png",
+)

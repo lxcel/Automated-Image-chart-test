@@ -1,0 +1,11 @@
+{
+  "_comment": "Homography points in clockwise starting from top left, top right, bottom right, bottom left",
+  "use_homography": true,
+  "homography_pts": [
+    [900, 464],  
+    [1855, 528],  
+    [1688, 975],  
+    [966, 953]
+  ],
+  "homography_output_size": [1200, 800]
+}

@@ -1,0 +1,10 @@
+{
+  "camera3a": {
+    "sc1": "homography.json",
+    "sc2": "homography.json",
+    "sc3": "homography.json",
+    "sc4": "homography.json",
+    "sc5": "homography.json",
+    "sc6": "homography.json"
+  }
+}

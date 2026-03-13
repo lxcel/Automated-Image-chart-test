@@ -77,13 +77,22 @@ def main():
     # --------------------------------------------------
     # Respect use_homography flag if config exists
     # --------------------------------------------------
+    # if args.load and os.path.exists(args.load):
+    #     with open(args.load) as f:
+    #         homography_cfg = json.load(f)
+    #     if not homography_cfg.get("use_homography", False):
+    #         print(f"[INFO] Homography disabled by config: {args.load}")
+    #         args.load = ""
     if args.load and os.path.exists(args.load):
-        with open(args.load) as f:
-            homography_cfg = json.load(f)
-        if not homography_cfg.get("use_homography", False):
-            print(f"[INFO] Homography disabled by config: {args.load}")
-            args.load = ""
-
+        try:
+            with open(args.load) as f:
+                homography_cfg = json.load(f)
+            if not homography_cfg.get("use_homography", False):
+                print(f"[INFO] Homography disabled by config: {args.load}")
+                args.load = ""
+        except json.JSONDecodeError as e:
+            print(f"[ERROR] Failed to parse config file '{args.load}': {e}")
+            sys.exit(1)
     # --------------------------------------------------
     # Build arguments for colorcheckerclassic.py
     # --------------------------------------------------

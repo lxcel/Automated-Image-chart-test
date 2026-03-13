@@ -144,8 +144,13 @@ def runTest(data_dir, result_dir):
                     mapping_file = os.path.join(config_dir, "mapping.json")
                     mapping = load_config(mapping_file)
 
-                    camera_mapping = mapping.get(camera_key, {})
+                    # camera_mapping = mapping.get(camera_key, {})
+                    # camera_key = normalize_camera(camera)  # → "camera3a"
 
+                    # Normalize all mapping keys before lookup
+                    camera_mapping = {
+                        normalize_camera(k): v for k, v in mapping.items()
+                    }.get(camera_key, {})
                     for file in os.listdir(station_path):
                         file_path = os.path.join(station_path, file)
 
@@ -187,7 +192,7 @@ def runTest(data_dir, result_dir):
                         outputFile = (
                             f"{getAbbreviation(design)}__"
                             f"{getAbbreviation(camera)}_"
-                            f"{getAbbreviation(station)}_"
+                            # f"{getAbbreviation(station)}_"
                             f"{scenario}"
                         )
 
