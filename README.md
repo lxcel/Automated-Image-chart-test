@@ -51,19 +51,19 @@ Colorchart-test/
 │
 ├── data/
 │ ├── Design_A/
-    └── Camera_1/
-    ├── Config/
-      ├── homography.json
-      └── mapping.json
-    ├──Sc1.png
-    └── Sc2.png
-  └── Design_B/
-    └── Camera_2/
-      ├── Config/
-        ├── homography.json
-        └── mapping.json
-      ├── Sc1.png
-      └── Sc2.png
+│ │ └── Camera_1/
+│ │ │ └── Config/
+│ │ │ │ ├── homography.json
+│ │ │ │ └── mapping.json
+│ │ │ └── Sc1.png
+│ │ │ └── Sc2.png
+│ └── Design_B/
+│ │ └── Camera_2/
+│ │ │ └── Config/
+│ │ │ │ ├── homography.json
+│ │ │ │ └── mapping.json
+│ │ │ └── Sc1.png
+│ │ │ └── Sc2.png
 ```
 ## Configuration Files
 - `Config/` — contains JSON files for homography and mapping  
