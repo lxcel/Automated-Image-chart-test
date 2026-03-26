@@ -1,4 +1,4 @@
-name: colortest
+name: ssmpcolor
 channels:
   - defaults
   - https://repo.anaconda.com/pkgs/main
