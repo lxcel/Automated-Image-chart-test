@@ -1,53 +1,3 @@
-# import os, sys, json
-# import argparse
-
-# STATION_ID = "Station_2"  # Colour Checker Station
-
-
-# def main():
-#     parser = argparse.ArgumentParser(description="")
-#     parser.add_argument(
-#         "--source", type=str, default="./input/dr1.png", help="image file path"
-#     )
-#     parser.add_argument(
-#         "--outputPath",
-#         type=str,
-#         default="./output",
-#         help="folder where results should be generated",
-#     )
-#     parser.add_argument(
-#         "--outputFilename",
-#         type=str,
-#         default="result",
-#         help="filename of generated results file",
-#     )
-#     parser.add_argument(
-#         "--load",
-#         type=str,
-#         default="",
-#         help="optional config file (homography, etc.)",
-#     )
-#     args = parser.parse_args()
-
-#     if STATION_ID not in args.source:
-#         return
-
-#     filepath = f"{args.outputPath}/{args.outputFilename}"
-#     arguments = f"--source {args.source} --outputFilePath {filepath}"
-
-#     success = os.system(f"python colorcheckerclassic.py {arguments}")
-
-#     if success == 0:
-#         os.system(f"python demo.py {arguments} --quiet")
-#     else:
-#         print("ColorCheck failed")
-#     sys.exit(os.system)
-
-
-# if __name__ == "__main__":
-#     main()
-
-
 import os
 import sys
 import argparse
@@ -108,7 +58,7 @@ def main():
     status = os.system(f"python colorcheckerclassic.py {arguments}")
 
     if status == 0:
-        os.system(f"python demo.py {arguments} --quiet")
+        os.system(f"python demo.py {arguments} ")
     else:
         print("[ERROR] ColorChecker failed")
 

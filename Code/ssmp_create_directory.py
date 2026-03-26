@@ -8,17 +8,18 @@ import argparse
 Package_cat = ['Package_1', 'Package_2']
 Design_cat = ['Design_A', 'Design_B']
 Venue = ['Indoor', 'Outdoor']
-Camera_type = ['Camera_1', 'Camera_2', 'Camera_3', 'Camera_3a', 'VA']
+# Camera 1:dome, 2 bullet, 3 ptz, 3a multisensor
+Camera_type = ['Camera_1', 'Camera_2', 'Camera_3', 'Camera_3a']
 Camera_set = ['Camera_1', 'Camera_2', 'Camera_3', 'Camera_3a']
-VA_cat = ['FR', 'PA', 'ANPR_VMMCR', 'Image_Search', 'Event']
-Stations = ['Station_1', 'Station_2', 'Station_3']
+# VA_cat = ['FR', 'PA', 'ANPR_VMMCR', 'Image_Search', 'Event']
+Stations = ['Station_2']
 
 def create_folder(folder_path):
     if not os.path.exists(folder_path):
         os.mkdir(folder_path)
     return folder_path
 
-#Remove package and venue for HEROS2
+#Remove package and venue
 def create_folder_struct(output, tenderer):
     create_folder(output)
     base_dir = create_folder(os.path.join(output, tenderer))

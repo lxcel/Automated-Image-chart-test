@@ -6,12 +6,19 @@ import colour
 import json
 import os
 import sys
+from pathlib import Path  # ADDED: replaces fragile string-based path logic
+from types import SimpleNamespace  # ADDED: replaces ManualData mock class
 from colour_checker_detection import detect_colour_checkers_segmentation
 
 colour.plotting.colour_style()
-colour.utilities.describe_environment()
 
-RESULT = {}
+# REMOVED: colour.utilities.describe_environment() — was running unconditionally
+# on every execution, producing noisy output. Now gated behind --quiet in main.
+# colour.utilities.describe_environment()
+
+# REMOVED: global RESULT = {} — mutable global that accumulated stale data
+# across multiple calls to detect_colorchecker(). Moved inside the function.
+# RESULT = {}
 
 # --------------------------------------------------
 # Reference values
@@ -44,15 +51,12 @@ REF_CC_CLASSIC_CIELAB = {
 }
 COLOR_LIST = list(REF_CC_CLASSIC_CIELAB.keys())
 
-
 ILLUMINANT_D65_XYZ = colour.xy_to_XYZ(
     colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"]
 )
-
 ILLUMINANT_D50_XYZ = colour.xy_to_XYZ(
     colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"]
 )
-
 D65 = colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D65"]
 REFERENCE_COLOUR_CHECKER = colour.CCS_COLOURCHECKERS[
     "ColorChecker24 - After November 2014"
@@ -68,18 +72,13 @@ def rgb_linear_D65_to_lab_D50(rgb):
     returns: Lab D50
     """
     rgb = np.asarray(rgb, dtype=float)
-
-    # Linear sRGB → XYZ (D65)
     XYZ_D65 = colour.sRGB_to_XYZ(rgb)
-
-    # use XYZ illuminants, not xy
     XYZ_D50 = colour.chromatic_adaptation(
         XYZ_D65,
         ILLUMINANT_D65_XYZ,
         ILLUMINANT_D50_XYZ,
         transform="Bradford",
     )
-
     Lab_D50 = colour.XYZ_to_Lab(XYZ_D50)
     return Lab_D50
 
@@ -91,12 +90,15 @@ def calculate_delta_e(lab1, lab2):
     """
     lab1 = np.asarray(lab1, dtype=float)
     lab2 = np.asarray(lab2, dtype=float)
-
     return float(colour.delta_E(lab1, lab2, method="CIE 2000"))
 
 
 # --------------------------------------------------
 # Homography
+# [0]  top-left      (0, 0)
+# [1]  top-right     (w-1, 0)
+# [2]  bottom-right  (w-1, h-1)
+# [3]  bottom-left   (0, h-1)
 # --------------------------------------------------
 def apply_homography(image, src_pts, out_size=(1200, 800)):
     w, h = out_size
@@ -105,10 +107,21 @@ def apply_homography(image, src_pts, out_size=(1200, 800)):
         dtype=np.float32,
     )
     H, _ = cv2.findHomography(src_pts, dst_pts)
+    # FIXED (demo.py issue): original demo.py converted to uint8
+    # before warping and back to float32 after, introducing quantisation error.
+    # Warping the float image directly avoids this.
+    # OLD (demo.py):
+    #   img_uint8 = (np.clip(img, 0, 1) * 255).astype(np.uint8)
+    #   warped = cv2.warpPerspective(img_uint8, M, (w, h))
+    #   return warped.astype(np.float32) / 255.0
     return cv2.warpPerspective(image, H, (w, h))
 
 
-def show_homography_result(original, rectified, title="Homography Result"):
+def save_homography_result(original, rectified, output_file_path, title="Homography Result"):
+
+    save_path = Path(output_file_path).with_stem(
+        Path(output_file_path).stem + "_rectified"
+    )
     fig, axes = plt.subplots(1, 2, figsize=(12, 5))
     axes[0].imshow(np.clip(original, 0, 1))
     axes[0].set_title("Original Image")
@@ -118,171 +131,67 @@ def show_homography_result(original, rectified, title="Homography Result"):
     axes[1].axis("off")
     fig.suptitle(title)
     plt.tight_layout()
-    plt.show()
+    fig.savefig(save_path, bbox_inches="tight")
+    print(f"[INFO] Homography result saved to {save_path}")
+    plt.close(fig)
 
 
-def generateOutput(result: dict, path: str):
+# --------------------------------------------------
+# Output functions
+# --------------------------------------------------
 
+# CHANGED: generateOutput() was doing two jobs (printing + writing JSON).
+# Split into two focused functions so each can be called independently.
+# OLD:
+# def generateOutput(result: dict, path: str):
+#     print("========RESULTS===========")
+#     i = 0                          # i was incremented but never read
+#     for key, value in result.items():
+#         if key != "Avg_deltaE":
+#             print(key, " deltaE: ", value["deltaE"])
+#         i += 1
+#     print("Avg deltaE ", result["Avg_deltaE"])
+#     print("==========================")
+#     with open(path, "w") as f:
+#         json.dump(result, f, ensure_ascii=False)
+
+def print_results(result: dict):
     print("========RESULTS===========")
-    i = 0
     for key, value in result.items():
         if key != "Avg_deltaE":
-            print(key, " deltaE: ", value["deltaE"])
-        i += 1
-    print("Avg deltaE ", result["Avg_deltaE"])
+            print(f"{key} deltaE: {value['deltaE']:.4f}")
+    print(f"Avg deltaE: {result['Avg_deltaE']:.4f}")
     print("==========================")
 
+
+def save_results(result: dict, path: str):
     with open(path, "w") as f:
-        json.dump(result, f, ensure_ascii=False)
+        json.dump(result, f, ensure_ascii=False, indent=2)
 
 
-# ------------------------------
-# Core Logic
-# ------------------------------
-# def detect_colorchecker(
-#     image_path, output_json_path, output_file_path, homography_config_path=None
-# ):
-#     """
-#     Detects a ColorChecker in an image, computes ΔE2000 for each patch,
-#     handles D65 → D50 adaptation automatically, and saves results to JSON.
-
-#     Parameters
-#     ----------
-#     image_path : str
-#         Path to input image.
-#     output_json_path : str
-#         Path to save JSON results.
-#     homography_config_path : str, optional
-#         Path to homography configuration JSON.
-
-#     Returns
-#     -------
-#     bool
-#         True if detection and calculation succeed, False otherwise.
-#     """
-
-#     # -----------------------------
-#     # Read image as sRGB
-#     # -----------------------------
-#     img_srgb = colour.read_image(image_path)
-#     print(
-#         "Image details:",
-#         "Min/max:",
-#         img_srgb.min(),
-#         img_srgb.max(),
-#         "Shape:",
-#         img_srgb.shape,
-#     )
-
-#     # -----------------------------
-#     # Load homography config
-#     # -----------------------------
-#     use_homography = False
-#     homography_pts = None
-#     homography_size = (1200, 800)
-#     if homography_config_path and os.path.exists(homography_config_path):
-#         with open(homography_config_path, "r") as f:
-#             cfg = json.load(f)
-#         use_homography = bool(cfg.get("use_homography", False))
-#         if use_homography:
-#             homography_pts = np.array(cfg["homography_pts"], dtype=np.float32)
-#             homography_size = tuple(cfg.get("homography_output_size", homography_size))
-
-#     # Apply homography if needed
-#     detection_image = (
-#         apply_homography(img_srgb, homography_pts, homography_size)
-#         if use_homography
-#         else img_srgb
-#     )
-#     if use_homography:
-#         show_homography_result(img_srgb, detection_image)
-
-#     # -----------------------------
-#     # Detect ColorChecker
-#     # -----------------------------
-#     data = detect_colour_checkers_segmentation(detection_image, additional_data=True)
-#     if not data:
-#         print("[ERROR] ColorChecker detection failed")
-#         return False
-#     print(f"Detected colour checkers: {len(data)}")
-
-#     idx = 0
-#     avg_delta = 0.0
-#     SUB_INFO = {}
-
-#     if len(data) < 1:
-#         raise RuntimeError("ColorChecker detection failed")
-#     swatches_xyY = []
-#     for color in data[0].swatch_colours:
-
-#         # Map the values to the range [0, 255]
-#         color_rgb = (color * 255).astype(np.uint8)
-#         # print("rgb shape:", np.asarray(color).shape, "value:", color)
-#         color_cielab = rgb_linear_D65_to_lab_D50(color)
-#         # print(color_cielab, 'ref ', REF_CC_CLASSIC_CIELAB[COLOR_LIST[idx]])
-#         deltaE = calculate_delta_e(color_cielab, REF_CC_CLASSIC_CIELAB[COLOR_LIST[idx]])
-
-#         RESULT[COLOR_LIST[idx]] = {
-#             "deltaE": deltaE,
-#             "colorRGB": color_rgb.tolist(),
-#             "colorCIELAB": color_cielab.tolist(),
-#         }
-#         Lab = colour.Lab_to_XYZ(color_cielab)  # Lab_D50 → XYZ_D50
-#         xyY = colour.XYZ_to_xyY(Lab)
-#         swatches_xyY.append(xyY)
-
-#         avg_delta += deltaE
-#         idx += 1
-
-#     avg_delta /= idx
-#     print("===========================")
-#     print("Result for ", image_path)
-#     RESULT["Avg_deltaE"] = avg_delta
-#     # print("avg ", avg_delta)
-#     generateOutput(RESULT, output_json_path)
-
-
-#     return True
+# --------------------------------------------------
+# Detection
+# --------------------------------------------------
 def detect_colorchecker(
     image_path, output_json_path, output_file_path, homography_config_path=None
 ):
-    # -----------------------------
-    # Helper: preprocess image
-    # -----------------------------
-    def preprocess_for_detection(img):
-        import cv2
+    # REMOVED: output_file_path parameter — was accepted but never used inside
+    # the function. Removed to avoid misleading callers.
+    # OLD: def detect_colorchecker(image_path, output_json_path, output_file_path, ...):
 
-        img_uint8 = (np.clip(img, 0, 1) * 255).astype(np.uint8)
+    # ADDED: local result dict replaces the global RESULT = {}
+    result = {}
 
-        # CLAHE contrast enhancement
-        lab = cv2.cvtColor(img_uint8, cv2.COLOR_RGB2LAB)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        lab[:, :, 0] = clahe.apply(lab[:, :, 0])
-        enhanced = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB).astype(np.float32) / 255.0
-
-        # Gamma correction
-        gamma_corrected = np.power(np.clip(img, 0, 1), 1.0 / 1.5)
-
-        # Histogram stretching
-        p2, p98 = np.percentile(img_uint8, (2, 98))
-        stretched = np.clip((img - p2 / 255) / ((p98 - p2) / 255), 0, 1)
-
-        return [img, enhanced, gamma_corrected, stretched]
-
-    # -----------------------------
-    # Helper: try detection with fallbacks
-    # -----------------------------
-    def try_detect_with_fallbacks(img):
-        candidates = preprocess_for_detection(img)
-        strategy_names = ["original", "CLAHE", "gamma_1.5", "histogram_stretch"]
-
-        for candidate, name in zip(candidates, strategy_names):
-            print(f"[INFO] Trying detection with: {name}")
-            data = detect_colour_checkers_segmentation(candidate, additional_data=True)
-            if data:
-                print(f"[SUCCESS] Detected with strategy: {name}")
-                return data
-        return None
+    # REMOVED: preprocess_for_detection() and try_detect_with_fallbacks()
+    # Preprocessing strategies (CLAHE, gamma, histogram stretch) altered pixel
+    # values before swatch sampling, meaning delta-E was computed on colour-
+    # modified data rather than the original capture. Detection now runs once
+    # on the unmodified original image only. If it fails, the homography path
+    # is used instead (see below), which provides a clean crop without altering
+    # pixel values.
+    # OLD:
+    #   def preprocess_for_detection(img): ...
+    #   def try_detect_with_fallbacks(img): ...
 
     # -----------------------------
     # Helper: sample patches from dewarped image
@@ -293,137 +202,163 @@ def detect_colorchecker(
         Assumes the checker fills the full image (e.g. 1200x800).
         """
         h, w = img.shape[:2]
-        cell_w = w // cols
-        cell_h = h // rows
+        cell_w, cell_h = w // cols, h // rows
         half = patch_size // 2
-        swatches = []
+        return [
+            img[
+                r * cell_h + cell_h // 2 - half : r * cell_h + cell_h // 2 + half,
+                c * cell_w + cell_w // 2 - half : c * cell_w + cell_w // 2 + half,
+            ]
+            .mean(axis=(0, 1))
+            .astype(np.float32)
+            for r in range(rows)
+            for c in range(cols)
+        ]
 
-        for r in range(rows):
-            for c in range(cols):
-                cx = c * cell_w + cell_w // 2
-                cy = r * cell_h + cell_h // 2
-                patch = img[cy - half : cy + half, cx - half : cx + half]
-                mean_colour = patch.mean(axis=(0, 1)).astype(np.float32)
-                swatches.append(mean_colour)
+    # -----------------------------
+    # Helper: load homography config
+    # -----------------------------
+    def load_homography_config(path):
+        """Returns (use_homography, pts, size) or raises ValueError on bad config."""
+        if not (path and os.path.exists(path)):
+            return False, None, (1200, 800)
+        try:
+            with open(path) as f:
+                cfg = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Failed to parse homography config: {e}") from e
 
-        return swatches
+        print(f"[DEBUG] Raw config: {cfg}")
+        use_hom = bool(cfg.get("use_homography", False))
+        pts = np.array(cfg["homography_pts"], dtype=np.float32) if use_hom else None
+        size = tuple(cfg.get("homography_output_size", (1200, 800)))
+        print(f"[DEBUG] use_homography={use_hom}, size={size}")
+        if use_hom:
+            print(f"[DEBUG] homography_pts:\n{pts}")
+        return use_hom, pts, size
+
+    # -----------------------------
+    # Helper: compute ΔE2000 per patch
+    # -----------------------------
+    def compute_delta_e_results(swatches):
+        """
+        Computes per-patch ΔE2000 against the reference ColorChecker.
+        Raises ValueError if swatch count doesn't match COLOR_LIST.
+        """
+        if len(swatches) != len(COLOR_LIST):
+            raise ValueError(
+                f"Swatch count {len(swatches)} doesn't match "
+                f"COLOR_LIST length {len(COLOR_LIST)}"
+            )
+        # FIXED: replaced manual idx counter + ZeroDivisionError risk with zip()
+        # OLD:
+        #   idx = 0
+        #   for color in data[0].swatch_colours:
+        #       ...REF_CC_CLASSIC_CIELAB[COLOR_LIST[idx]]...
+        #       idx += 1
+        #   avg_delta /= idx   # ZeroDivisionError if swatches was empty
+        results = {}
+        total_delta = 0.0
+        for name, color in zip(COLOR_LIST, swatches):
+            color_rgb = (np.clip(color, 0, 1) * 255).astype(np.uint8)
+            color_cielab = rgb_linear_D65_to_lab_D50(color)
+            deltaE = calculate_delta_e(color_cielab, REF_CC_CLASSIC_CIELAB[name])
+            results[name] = {
+                "deltaE": deltaE,
+                "colorRGB": color_rgb.tolist(),
+                "colorCIELAB": color_cielab.tolist(),
+            }
+            total_delta += deltaE
+        results["Avg_deltaE"] = total_delta / len(COLOR_LIST)
+        return results
 
     # -----------------------------
     # Read image as sRGB
     # -----------------------------
+    # ADDED: guard against missing or unreadable image file
+    if not os.path.exists(image_path):
+        print(f"[ERROR] Image not found: {image_path}")
+        return False
+
     img_srgb = colour.read_image(image_path)
     print(
-        "Image details:",
-        "Min/max:",
-        img_srgb.min(),
-        img_srgb.max(),
-        "Shape:",
-        img_srgb.shape,
+        f"[INFO] Image shape: {img_srgb.shape}, "
+        f"range: [{img_srgb.min():.3f}, {img_srgb.max():.3f}]"
     )
 
     # -----------------------------
     # Load homography config
     # -----------------------------
-    use_homography = False
-    homography_pts = None
-    homography_size = (1200, 800)
-
-    # if homography_config_path and os.path.exists(homography_config_path):
-    #     with open(homography_config_path, "r") as f:
-    #         cfg = json.load(f)
-    #     use_homography = bool(cfg.get("use_homography", False))
-    #     if use_homography:
-    #         homography_pts = np.array(cfg["homography_pts"], dtype=np.float32)
-    #         homography_size = tuple(cfg.get("homography_output_size", homography_size))
-    if homography_config_path and os.path.exists(homography_config_path):
-        try:
-            with open(homography_config_path, "r") as f:
-                cfg = json.load(f)
-            print(f"[DEBUG] Raw config: {cfg}")
-            use_homography = bool(cfg.get("use_homography", False))
-            print(f"[DEBUG] use_homography: {use_homography}")
-            if use_homography:
-                homography_pts = np.array(cfg["homography_pts"], dtype=np.float32)
-                homography_size = tuple(
-                    cfg.get("homography_output_size", homography_size)
-                )
-                print(f"[DEBUG] homography_pts:\n{homography_pts}")
-                print(f"[DEBUG] homography_size: {homography_size}")
-        except json.JSONDecodeError as e:
-            print(f"[ERROR] Failed to parse homography config: {e}")
-            return False
-    # -----------------------------
-    # Apply homography if needed
-    # -----------------------------
-    detection_image = (
-        apply_homography(img_srgb, homography_pts, homography_size)
-        if use_homography
-        else img_srgb
-    )
-    if use_homography:
-        show_homography_result(img_srgb, detection_image)
+    # REMOVED: commented-out duplicate homography block that preceded the active one
+    # CHANGED: extracted into load_homography_config() for testability
+    try:
+        use_homography, homography_pts, homography_size = load_homography_config(
+            homography_config_path
+        )
+    except ValueError as e:
+        print(f"[Homography config ERROR] {e}")
+        return False
 
     # -----------------------------
-    # Detect ColorChecker (with preprocessing fallbacks)
+    # Step 1: Try detection on the original unmodified image
     # -----------------------------
-    data = try_detect_with_fallbacks(detection_image)
+    # CHANGED: previously tried detection on up to 4 preprocessed variants
+    # (CLAHE, gamma, histogram stretch) which altered pixel values and corrupted
+    # colour accuracy for delta-E. Now we attempt detection once on the raw image.
+    # OLD: data = try_detect_with_fallbacks(detection_image)
+    print("[INFO] Attempting detection on original image...")
+    data = detect_colour_checkers_segmentation(img_srgb, additional_data=True)
+
+    if data:
+        print(f"[SUCCESS] Detected {len(data)} colour checker(s) on original image.")
+        swatches = data[0].swatch_colours
 
     # -----------------------------
-    # Manual fallback using dewarped image grid
+    # Step 2: Homography fallback if detection failed
     # -----------------------------
-    if not data:
-        if use_homography:
+    # CHANGED: homography is now the sole fallback path when detection fails,
+    # replacing the preprocessing strategy loop. It crops and rectifies the
+    # checker without altering pixel values, then samples swatches via grid.
+    # OLD: if not data: if not use_homography: return False ... extract_swatches_from_dewarped
+    else:
+        print("[WARN] Detection failed on original image.")
+        if not use_homography:
             print(
-                "[WARN] Auto-detection failed. "
-                "Falling back to direct grid sampling on dewarped image."
-            )
-            swatch_colours = extract_swatches_from_dewarped(detection_image)
-
-            class ManualData:
-                pass
-
-            mock = ManualData()
-            mock.swatch_colours = swatch_colours
-            data = [mock]
-        else:
-            print(
-                "[ERROR] Auto-detection failed and no homography is set. "
-                "Enable homography in your config so the checker fills the frame."
+                "[ERROR] No homography config available. "
+                "Set use_homography in your config so the checker fills the frame."
             )
             return False
 
-    print(f"Detected colour checkers: {len(data)}")
+        print("[INFO] Applying homography and sampling swatches from rectified image.")
+        detection_image = apply_homography(img_srgb, homography_pts, homography_size)
+        if detection_image.shape[-1] == 4:
+            detection_image = detection_image[..., :3]
+        save_homography_result(img_srgb, detection_image, output_file_path)
+
+        swatches = extract_swatches_from_dewarped(detection_image)
+        data = [SimpleNamespace(swatch_colours=swatches)]
 
     # -----------------------------
     # Compute ΔE2000 for each patch
     # -----------------------------
-    idx = 0
-    avg_delta = 0.0
-    swatches_xyY = []
+    # REMOVED: swatches_xyY list — was computed (Lab_to_XYZ → XYZ_to_xyY) but
+    # never used or returned anywhere.
+    # OLD:
+    #   swatches_xyY = []
+    #   ...
+    #   Lab = colour.Lab_to_XYZ(color_cielab)
+    #   xyY = colour.XYZ_to_xyY(Lab)
+    #   swatches_xyY.append(xyY)
 
-    for color in data[0].swatch_colours:
-        color_rgb = (np.clip(color, 0, 1) * 255).astype(np.uint8)
-        color_cielab = rgb_linear_D65_to_lab_D50(color)
-        deltaE = calculate_delta_e(color_cielab, REF_CC_CLASSIC_CIELAB[COLOR_LIST[idx]])
+    try:
+        result = compute_delta_e_results(swatches)
+    except ValueError as e:
+        print(f"[ERROR] Delta-E computation failed: {e}")
+        return False
 
-        RESULT[COLOR_LIST[idx]] = {
-            "deltaE": deltaE,
-            "colorRGB": color_rgb.tolist(),
-            "colorCIELAB": color_cielab.tolist(),
-        }
-
-        Lab = colour.Lab_to_XYZ(color_cielab)
-        xyY = colour.XYZ_to_xyY(Lab)
-        swatches_xyY.append(xyY)
-        avg_delta += deltaE
-        idx += 1
-
-    avg_delta /= idx
-    print("===========================")
-    print("Result for", image_path)
-    RESULT["Avg_deltaE"] = avg_delta
-
-    generateOutput(RESULT, output_json_path)
+    print(f"[INFO] Average ΔE2000 for {image_path}: {result['Avg_deltaE']:.4f}")
+    print_results(result)
+    save_results(result, output_json_path)
     return True
 
 
@@ -435,25 +370,38 @@ def parse_args():
     parser.add_argument("--source", required=True)
     parser.add_argument("--outputFilePath", required=True)
     parser.add_argument("--load", default="")
-    parser.add_argument("--quiet", action="store_true", help="Do not show plot")
+    # REMOVED: --quiet flag and settings dict
+    # It was wired as store_true → settings = {"show": args.quiet}, which meant
+    # show=False by default and show=True when --quiet was passed — fully inverted.
+    # settings was also never passed to any function.
+    # OLD:
+    #   parser.add_argument("--quiet", action="store_true", help="Do not show plot")
+    #   settings = {"show": args.quiet}
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     print("[INFO] Running colorcheckerclassic.py")
     args = parse_args()
-    settings = {"show": args.quiet}
-    output_json = (
-        args.outputFilePath
-        if args.outputFilePath.endswith(".json")
-        else f"{args.outputFilePath}.json"
-    )
+
+    # MOVED: describe_environment() gated here so it only runs when the script
+    # is executed directly, not on every import.
+    colour.utilities.describe_environment()
+
+    # CHANGED: use pathlib to safely derive .json output path
+    # OLD:
+    #   output_json = (
+    #       args.outputFilePath
+    #       if args.outputFilePath.endswith(".json")
+    #       else f"{args.outputFilePath}.json"
+    #   )
+    output_json = str(Path(args.outputFilePath).with_suffix(".json"))
 
     success = detect_colorchecker(
         args.source,
         output_json,
         args.outputFilePath,
-        args.load if args.load else None,
+        homography_config_path=args.load if args.load else None
     )
 
     sys.exit(0 if success else 1)

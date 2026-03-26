@@ -142,6 +142,7 @@ def runTest(data_dir, result_dir):
                     # -------------------------------
                     config_dir = os.path.join(station_path, "Config")
                     mapping_file = os.path.join(config_dir, "mapping.json")
+                    print("Mapping file path: ", mapping_file)
                     mapping = load_config(mapping_file)
 
                     # camera_mapping = mapping.get(camera_key, {})
